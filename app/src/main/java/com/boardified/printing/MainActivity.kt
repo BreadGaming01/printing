@@ -75,7 +75,7 @@ class MainActivity : ComponentActivity() {
             else -> emptyList()
         }
         if (uris.isNotEmpty()) {
-            viewModel.importUris(uris)
+            viewModel.onSharedIntent(uris)
         }
     }
 }

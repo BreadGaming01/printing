@@ -190,6 +190,12 @@ class AppViewModel(private val app: BoardifiedApp) : ViewModel() {
 
     // ---------------------------------------------------------------- documents
 
+    /** A document arrived through ACTION_SEND/VIEW: skip onboarding and open it. */
+    fun onSharedIntent(uris: List<Uri>) {
+        if (!settings.value.onboardingDone) markOnboardingDone()
+        importUris(uris)
+    }
+
     fun importUris(uris: List<Uri>, openAfterImport: Boolean = true) {
         if (uris.isEmpty()) return
         viewModelScope.launch {
