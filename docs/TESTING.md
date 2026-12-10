@@ -1,0 +1,77 @@
+# BOARDIFIED test report
+
+## Environment used for this build
+
+- Linux container, OpenJDK 21, Gradle 8.11.1, Android SDK 35, build-tools 35.0.0
+- No `/dev/kvm`, so no Android emulator could run
+- No physical printer, no USB OTG hardware
+
+## Automated checks (passed)
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Debug build | `./gradlew assembleDebug` | ✅ `app-debug.apk` (28.6 MB) |
+| Release build | `./gradlew assembleRelease` | ✅ `app-release.apk` (21.4 MB, signed) |
+| Unit tests | `./gradlew testDebugUnitTest` | ✅ 15 tests, 0 failures |
+| APK signature | `apksigner verify --print-certs` | ✅ v1/v2/v3 signatures, CN=BOARDIFIED |
+| Manifest/launcher | `aapt2 dump badging` | ✅ `com.boardified.printing`, minSdk 26, target 35 |
+
+Unit test coverage:
+
+- `PresetCodecTest` — full round-trip of every enhancement field, corrupt payload returns
+  null, unknown enum labels fall back safely.
+- `EnhanceParamsTest` — neutral defaults, monotonic darkness presets, every mode produces a
+  non-neutral pipeline, faint-printer preset keeps thin lines, reset-to-original, summary
+  text.
+- `ModelsTest` — paper dimensions, label lookup, settings summary, terminal job states,
+  byte and relative-time formatting.
+
+## Manual checklist (not run — requires a device)
+
+These are the checks from the brief. They are listed with the expected result so they can be
+executed on real hardware. **Nothing below should be considered verified yet.**
+
+| # | Test | How | Expected |
+| --- | --- | --- | --- |
+| 1 | Install and launch | `adb install app-release.apk` | Splash → onboarding (first run) → dashboard |
+| 2 | File picker | Dashboard → Select document | SAF picker opens, PDF imported |
+| 3 | PDF import | Import a 20-page PDF | Thumbnail, page count, editor opens |
+| 4 | Image import | Import JPG/PNG/WEBP | Opens as one page, EXIF rotation applied |
+| 5 | Share to BOARDIFIED | Share a PDF from Files/Chrome → BOARDIFIED | Editor opens on the received document |
+| 6 | Discovery | Printers → Scan | Real printers on the LAN appear, with status |
+| 7 | Connection | Tap a printer | Diagnostics shows reachability, ports, capabilities |
+| 8 | Print service | Printers → Open print settings | Android print settings opens; services listed |
+| 9 | Print preview | Editor → Print | Settings screen with printer-aware options |
+| 10 | Darkness slider | Enhance → drag | Preview updates, numeric value changes |
+| 11 | Maximum dark | Preset "Maximum readability" | Text becomes black, background white |
+| 12 | Background removal | Slider to 80% | Grey paper cast disappears |
+| 13 | Grayscale | Toggle grayscale | Preview loses colour |
+| 14 | PDF export | Enhance → Export enhanced PDF | File written to chosen folder, opens in a PDF viewer |
+| 15 | Queue | Print → observe queue | Status moves pending → printing → sent/completed |
+| 16 | History | History tab | Job recorded with printer, pages, preset, status |
+| 17 | Presets | Create, rename, duplicate, delete | Persisted across restarts |
+| 18 | Error recovery | Turn the printer off mid-job | Job fails with a real error, retry available |
+| 19 | Offline | Airplane mode, import and enhance | Works; printing reports the printer unreachable |
+| 20 | Screen sizes | Phone, small phone, tablet, landscape | Layouts adapt, rotation does not lose state |
+
+## Physical printing
+
+Not tested. The HP LaserJet 1005 MFP was not available in this environment. Before
+claiming compatibility:
+
+1. Connect the printer to the same network (directly if it has a network module, otherwise
+   through a print server).
+2. Install the HP Print Service Plugin and enable it in Android print settings.
+3. In BOARDIFIED: Printers → Add printer manually → enter the IP → Run diagnostics.
+4. Print a page with the "HP LaserJet 1005 MFP — Faint Print" preset and compare with the
+   same page printed from a desktop.
+5. Record the actual result in this file.
+
+## Known limitations
+
+- USB printing requires a print service that understands the printer; BOARDIFIED prepares
+  PDF, not PCL/PostScript.
+- The Android print framework does not expose job progress; those jobs are marked *sent*.
+- Direct IPP printing requires the printer to advertise PDF support.
+- Enhancement cannot recover toner that was never transferred.
+- Booklet imposition is a simple 2-up saddle-stitch ordering; it does not add crop marks.

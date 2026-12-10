@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="brand_magenta">#F01E82</color>
+    <color name="brand_purple">#872DDC</color>
+    <color name="brand_blue">#244EDC</color>
+    <color name="brand_ink">#0B1020</color>
+    <color name="splash_bg">#0B1020</color>
+    <color name="ic_launcher_background_start">#F01E82</color>
+    <color name="ic_launcher_background_mid">#872DDC</color>
+    <color name="ic_launcher_background_end">#244EDC</color>
+</resources>
