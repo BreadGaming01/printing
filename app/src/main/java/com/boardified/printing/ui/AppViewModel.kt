@@ -14,9 +14,13 @@ import com.boardified.printing.domain.JobStatus
 import com.boardified.printing.domain.PrintJob
 import com.boardified.printing.domain.PrintPreset
 import com.boardified.printing.domain.PrintSettings
+import com.boardified.printing.domain.PrinterCapabilities
 import com.boardified.printing.domain.PrinterInfo
+import com.boardified.printing.domain.PrinterKind
+import com.boardified.printing.domain.PrinterState
 import com.boardified.printing.domain.UsbPrinter
 import com.boardified.printing.print.PrinterDiscovery
+import com.boardified.printing.print.UsbPortStatus
 import com.boardified.printing.util.LocaleStore
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -130,6 +134,103 @@ class AppViewModel(private val app: BoardifiedApp) : ViewModel() {
         }
     }
 
+    /**
+     * Grants USB access, reads the printer's own device ID and saves it as a printer.
+     * A printer that reports no usable page description language is still saved, but it
+     * is flagged so printing explains why it cannot be driven directly.
+     */
+    fun connectUsbPrinter(deviceId: Int, onResult: (Boolean) -> Unit) {
+        viewModelScope.launch {
+            val granted = container.usb.requestPermission(deviceId)
+            refreshUsb()
+            if (!granted) {
+                _messages.emit("USB access was not granted")
+                onResult(false)
+                return@launch
+            }
+            val device = container.usb.findDevice(deviceId)
+            if (device == null) {
+                _messages.emit("The USB printer was unplugged")
+                onResult(false)
+                return@launch
+            }
+            val identity = runCatching { container.usb.identity(device) }.getOrNull()
+            val status = runCatching { container.usb.status(device) }.getOrNull()
+            val formats = buildList {
+                if (identity?.supportsPcl == true) add("PCL5")
+                if (identity?.supportsPdf == true) add("application/pdf")
+            }
+            val printer = PrinterInfo(
+                id = "usb:${device.vendorId}:${device.productId}",
+                name = identity?.displayName ?: device.productName ?: "USB printer",
+                model = identity?.model,
+                kind = PrinterKind.USB,
+                capabilities = PrinterCapabilities(
+                    mediaSizes = listOf("A4", "Letter", "A5", "A3", "Legal"),
+                    documentFormats = formats,
+                    makeAndModel = identity?.model,
+                    colorSupported = false,
+                    paperStatus = status?.describe()
+                ),
+                reachable = true,
+                state = if (status?.error == false) PrinterState.IDLE else PrinterState.UNKNOWN,
+                statusText = status?.describe(),
+                usbDeviceId = device.deviceId,
+                usbVendorId = device.vendorId,
+                usbProductId = device.productId
+            )
+            val isFirst = container.printers.all().isEmpty()
+            container.printers.save(printer, makeDefault = isFirst)
+            liveStatus.value = liveStatus.value + (printer.id to printer)
+            _messages.emit(
+                if (formats.isEmpty()) {
+                    "${printer.name} added — it reports no PCL/PDF support, so direct USB printing is unavailable"
+                } else {
+                    "${printer.name} added over USB (${if (identity?.supportsPcl == true) "PCL 5" else "PDF"})"
+                }
+            )
+            onResult(true)
+        }
+    }
+
+    /** Re-reads port status for a saved USB printer and refreshes the live badge. */
+    fun refreshUsbPrinter(printer: PrinterInfo) {
+        viewModelScope.launch {
+            val device = container.usb.resolveDevice(printer.usbDeviceId, printer.usbVendorId, printer.usbProductId)
+            if (device == null) {
+                liveStatus.value = liveStatus.value + (
+                    printer.id to printer.copy(
+                        reachable = false,
+                        state = PrinterState.OFFLINE,
+                        statusText = "Not connected"
+                    )
+                )
+                return@launch
+            }
+            if (!container.usb.hasPermission(device)) {
+                liveStatus.value = liveStatus.value + (
+                    printer.id to printer.copy(reachable = false, statusText = "USB access needed")
+                )
+                return@launch
+            }
+            val status = runCatching { container.usb.status(device) }.getOrNull()
+            liveStatus.value = liveStatus.value + (
+                printer.id to printer.copy(
+                    reachable = true,
+                    usbDeviceId = device.deviceId,
+                    state = if (status?.error == false) PrinterState.IDLE else PrinterState.UNKNOWN,
+                    statusText = status?.describe() ?: printer.statusText
+                )
+            )
+        }
+    }
+
+    fun usbPortStatus(printer: PrinterInfo): UsbPortStatus? {
+        val device = container.usb.resolveDevice(printer.usbDeviceId, printer.usbVendorId, printer.usbProductId)
+            ?: return null
+        return runCatching { container.usb.status(device) }.getOrNull()
+    }
+
     fun addPrinterByAddress(host: String, port: Int?, onResult: (Boolean) -> Unit) {
         viewModelScope.launch {
             val printer = container.discovery.addManual(host, port)
@@ -173,6 +274,10 @@ class AppViewModel(private val app: BoardifiedApp) : ViewModel() {
     }
 
     fun refreshPrinter(printer: PrinterInfo) {
+        if (printer.isUsb) {
+            refreshUsbPrinter(printer)
+            return
+        }
         viewModelScope.launch {
             val updated = container.discovery.refresh(printer)
             liveStatus.value = liveStatus.value + (printer.id to updated)
@@ -182,8 +287,12 @@ class AppViewModel(private val app: BoardifiedApp) : ViewModel() {
     fun refreshAllPrinters() {
         viewModelScope.launch {
             container.printers.all().forEach { printer ->
-                val updated = container.discovery.refresh(printer)
-                liveStatus.value = liveStatus.value + (printer.id to updated)
+                if (printer.isUsb) {
+                    refreshUsbPrinter(printer)
+                } else {
+                    val updated = container.discovery.refresh(printer)
+                    liveStatus.value = liveStatus.value + (printer.id to updated)
+                }
             }
         }
     }
@@ -435,7 +544,10 @@ class AppViewModel(private val app: BoardifiedApp) : ViewModel() {
                 val onProgress: (Int, Int) -> Unit = { done, total ->
                     _printingProgress.value = PrintProgress(document.name, done, total, "Enhancing")
                 }
-                if (directIpp && printer != null) {
+                if (printer?.isUsb == true) {
+                    container.coordinator.submitUsb(document, settings, printer, onProgress)
+                    _messages.emit("Sent to ${printer.name} over USB")
+                } else if (directIpp && printer != null) {
                     container.coordinator.submitDirectIpp(document, settings, printer, onProgress)
                     _messages.emit("Job sent to ${printer.name}")
                 } else {
@@ -513,6 +625,41 @@ class AppViewModel(private val app: BoardifiedApp) : ViewModel() {
             }
         }
         val services = container.discovery.printServices()
+        if (printer.isUsb) {
+            val device = container.usb.resolveDevice(printer.usbDeviceId, printer.usbVendorId, printer.usbProductId)
+            val identity = device?.let { runCatching { container.usb.identity(it) }.getOrNull() }
+            val portStatus = device?.let { runCatching { container.usb.status(it) }.getOrNull() }
+            val present = device != null
+            val permitted = device?.let { container.usb.hasPermission(it) } == true
+            return Diagnostics(
+                printer = printer,
+                reachable = present && permitted,
+                ippResponded = false,
+                openPorts = emptyMap(),
+                state = when {
+                    !present -> com.boardified.printing.domain.PrinterState.OFFLINE
+                    portStatus?.error == true -> com.boardified.printing.domain.PrinterState.STOPPED
+                    else -> com.boardified.printing.domain.PrinterState.IDLE
+                },
+                reasons = buildList {
+                    if (!present) add("USB device not attached")
+                    if (present && !permitted) add("USB access not granted")
+                    identity?.commandSets?.forEach { add("Language: $it") }
+                },
+                capabilities = printer.capabilities.copy(
+                    documentFormats = identity?.commandSets.orEmpty().ifEmpty { printer.capabilities.documentFormats },
+                    makeAndModel = identity?.model ?: printer.model
+                ),
+                raw = mapOf(
+                    "Device ID" to (identity?.raw ?: "not reported"),
+                    "VID:PID" to "${printer.usbVendorId ?: 0}:${printer.usbProductId ?: 0}",
+                    "Port status" to (portStatus?.let { "${it.raw} · ${it.describe()}" } ?: "not reported")
+                ),
+                log = container.discovery.diagnosticsLog.value,
+                hpPluginInstalled = isPackageInstalled("com.hp.android.printservice"),
+                printServiceCount = services.size
+            )
+        }
         return Diagnostics(
             printer = printer,
             reachable = ippOk || ports.values.any { it },

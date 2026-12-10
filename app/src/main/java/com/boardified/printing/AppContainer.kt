@@ -34,7 +34,7 @@ class AppContainer(private val context: Context) {
     val discovery = PrinterDiscovery(context)
     val usb = UsbPrinterManager(context)
     val preparer = PrintPreparer(context)
-    val coordinator = PrintCoordinator(context, database.jobDao(), preparer)
+    val coordinator = PrintCoordinator(context, database.jobDao(), preparer, usb)
 
     suspend fun bootstrap() = withContext(Dispatchers.IO) {
         presets.seedBuiltIns()

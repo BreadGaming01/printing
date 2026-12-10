@@ -41,7 +41,40 @@ printer, and — for most printers — an installed Android print service.
   ports, reported state, capabilities and a compatibility assessment.
 - Enumerates installed Android print services (HP Print Service Plugin, Mopria, vendor
   services) and links to Android print settings. Drivers are never downloaded silently.
-- USB OTG printer detection (printer-class interface) with runtime USB permission.
+- USB OTG printers (printer-class interface) with runtime USB permission, IEEE-1284
+  device-ID probing and direct printing over the cable - see below.
+- BOARDIFIED also registers an Android print service, so its USB printers appear in the
+  system print dialog of every app.
+
+
+### USB OTG printing
+
+Plug a printer into the phone with an OTG adapter. BOARDIFIED lists it under
+*Printers → USB printers* with the manufacturer and model reported by the device,
+its VID:PID, its port status and the page description languages from its IEEE-1284
+device ID (`GET_DEVICE_ID`). Tap *Grant USB access*, then *Add printer*.
+
+Printing over USB is real and uses the language the printer reports:
+
+| Reported language | What BOARDIFIED sends |
+| --- | --- |
+| PCL 5 (`PCL5c`, `PCL5e`, `PCLXL`) | Monochrome PCL 5 raster, 300 dpi, PackBits-compressed, with paper size, orientation, copies and simplex/duplex |
+| PDF | The prepared PDF, streamed unchanged |
+| Neither (host-based models such as the LaserJet 1005/1018/1020, ZJS/GDI printers) | Nothing is sent. The app explains that the model needs a vendor print service and points to the Android print settings |
+
+Details that matter:
+
+- Pages are enhanced (darkness, background removal, thresholding) **before** rasterising,
+  so faint originals still print darker.
+- The printer's own port status (`GET_PORT_STATUS`) is checked after the transfer. A job
+  is only marked complete when the data was written and the printer reported no error;
+  paper-empty and error bits mark the job failed with the reason.
+- Progress in the queue reflects bytes or pages actually written.
+- Unplugging the cable, a missing permission or a printer that stops accepting data all
+  produce a specific error instead of a fake success.
+- The same printers are exposed to other apps through *Android print dialog →
+  BOARDIFIED USB*. The system dialog path can only run if USB access was granted in
+  BOARDIFIED first; otherwise the job fails with that instruction.
 
 ### Darkness and document enhancement
 A pre-print preprocessing pipeline, because many older printers expose no darkness
@@ -193,7 +226,9 @@ repository secrets `KEYSTORE_BASE64` (base64 of the `.jks`), `KEYSTORE_PASSWORD`
 | Printer with a vendor/Mopria print service | Android print framework | Supported |
 | HP LaserJet 1005 / 1018 / 1020 (host-based) | HP Print Service Plugin or a print server, through the Android print dialog | Supported via the plugin; BOARDIFIED verifies reachability and says so |
 | Raw port 9100 only (PCL/PS) | Not printable from a PDF pipeline | Detected and explained, not faked |
-| USB OTG printer | Depends on the device and print service | Detected, permission requested; printing requires a compatible print service |
+| USB OTG printer reporting PCL 5 | Direct USB bulk transfer, PCL 5 raster at 300 dpi | Supported |
+| USB OTG printer reporting PDF | Direct USB bulk transfer, PDF passthrough | Supported |
+| USB OTG host-based printer (LaserJet 1005/1018/1020, ZJS) | Reports no PCL/PDF; needs the vendor print service or a print server | Detected, explained, not faked |
 
 BOARDIFIED never claims a printer is connected unless it answered on the network, and it
 never reports a job as printed unless the printer or print service said so. See
@@ -218,7 +253,8 @@ never reports a job as printed unless the printer or print service said so. See
 What has actually been verified in this repository:
 
 - `./gradlew assembleDebug`, `assembleRelease` and `testDebugUnitTest` succeed.
-- 15 JVM unit tests cover preset serialisation, enhancement presets/modes and model rules.
+- 27 JVM unit tests cover preset serialisation, enhancement presets/modes, model rules,
+  IEEE-1284 device-ID parsing and the PCL 5 raster encoder.
 - The release APK is signed and its manifest/launcher/permissions were inspected with
   `apksigner` and `aapt2`.
 
@@ -227,7 +263,7 @@ What has **not** been verified, because this environment has no Android device, 
 
 - On-device UI behaviour, animations and rotation.
 - Real printing to a physical printer, including the HP LaserJet 1005 MFP.
-- USB OTG printing.
+- USB OTG printing and the Android print-service path (no USB printer is attached here).
 
 See [docs/TESTING.md](docs/TESTING.md) for the full checklist and how to run it on a
 device. Please do not treat physical printing as verified until you have run those tests.

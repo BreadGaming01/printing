@@ -33,7 +33,10 @@ data class PrinterEntity(
     val colorSupported: Boolean?,
     val duplexSupported: Boolean?,
     val lastSeen: Long,
-    val isDefault: Boolean
+    val isDefault: Boolean,
+    val usbDeviceId: Int? = null,
+    val usbVendorId: Int? = null,
+    val usbProductId: Int? = null
 )
 
 @Entity(tableName = "jobs")

@@ -20,6 +20,7 @@ import com.boardified.printing.domain.PaperSize
 import com.boardified.printing.domain.PrintQuality
 import com.boardified.printing.domain.PrintSettings
 import com.boardified.printing.domain.PrinterInfo
+import com.boardified.printing.pdf.PdfTools
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -38,7 +39,8 @@ import java.io.FileOutputStream
 class PrintCoordinator(
     private val context: Context,
     private val jobDao: JobDao,
-    private val preparer: PrintPreparer
+    private val preparer: PrintPreparer,
+    private val usb: UsbPrinterManager
 ) {
 
     data class Submission(val jobId: Long, val message: String)
@@ -102,6 +104,155 @@ class PrintCoordinator(
             jobDao.updateStatus(
                 jobId, JobStatus.FAILED.name, null, null,
                 t.message ?: "Could not prepare the print job", System.currentTimeMillis(), null
+            )
+            throw t
+        }
+    }
+
+
+    /**
+     * Sends the prepared job straight to a USB OTG printer. The page description language
+     * comes from the printer's own IEEE-1284 device ID: PCL 5 raster or PDF. Anything else
+     * fails with an explanation instead of writing bytes the printer cannot interpret.
+     */
+    suspend fun submitUsb(
+        document: DocumentInfo,
+        settings: PrintSettings,
+        printer: PrinterInfo,
+        onProgress: (Int, Int) -> Unit = { _, _ -> }
+    ): Submission {
+        val device = usb.resolveDevice(printer.usbDeviceId, printer.usbVendorId, printer.usbProductId)
+            ?: error("USB printer is not connected. Plug the cable in again and retry.")
+        if (!usb.hasPermission(device)) {
+            error("USB access was not granted. Open Printers, tap Grant access and try again.")
+        }
+        val identity = usb.identity(device)
+        val language = when {
+            identity?.supportsPcl == true || printer.capabilities.supportsPcl -> "PCL"
+            identity?.supportsPdf == true || printer.capabilities.supportsPdf -> "PDF"
+            else -> {
+                val reported = identity?.commandSets?.joinToString(", ")?.ifBlank { null }
+                    ?: "no page description language"
+                error(
+                    "This printer reports $reported. BOARDIFIED can print PCL 5 or PDF over USB; " +
+                        "this model needs a vendor print service."
+                )
+            }
+        }
+        val jobId = jobDao.insert(
+            baseJob(
+                document = document,
+                settings = settings,
+                printer = printer,
+                route = JobRoute.USB,
+                status = JobStatus.PROCESSING,
+                message = "Preparing pages"
+            )
+        )
+        try {
+            val prepared = preparer.prepare(document, settings) { done, total ->
+                onProgress(done, total)
+                CoroutineScope(Dispatchers.IO).launch {
+                    jobDao.updateStatus(
+                        jobId, JobStatus.PROCESSING.name, "Enhancing page $done of $total",
+                        null, null, System.currentTimeMillis(), null
+                    )
+                }
+            }
+            usb.open(device).getOrThrow().use { connection ->
+                jobDao.updateStatus(
+                    jobId, JobStatus.PRINTING.name, "Sending over USB", 0f, null,
+                    System.currentTimeMillis(), null
+                )
+                var lastUpdate = 0L
+                suspend fun reportProgress(progress: Float, message: String) {
+                    val now = System.currentTimeMillis()
+                    if (now - lastUpdate < 350 && progress < 1f) return
+                    lastUpdate = now
+                    jobDao.updateStatus(
+                        jobId, JobStatus.PRINTING.name, message, progress, null, now, null
+                    )
+                }
+
+                if (language == "PDF") {
+                    val total = prepared.file.length().coerceAtLeast(1L)
+                    val copies = settings.copies.coerceIn(1, 99)
+                    repeat(copies) { copy ->
+                        prepared.file.inputStream().use { stream ->
+                            connection.writeStream(stream, total) { written, _ ->
+                                val overall = (copy + written.toFloat() / total) / copies
+                                reportProgress(overall, "Sending over USB (${(overall * 100).toInt()}%)")
+                            }
+                        }
+                    }
+                } else {
+                    val pages = PdfTools.pageCount(prepared.file).coerceAtLeast(1)
+                    val output = connection.outputStream()
+                    var firstPage: android.graphics.Bitmap? = null
+                    try {
+                        val dpi = 300
+                        val targetWidth = (settings.paperSize.widthMm / 25.4f * dpi).toInt()
+                        firstPage = PdfTools.renderPage(prepared.file, 0, targetWidth, forPrint = true)
+                            ?: error("The prepared document could not be rendered")
+                        val landscape = firstPage.width > firstPage.height
+                        output.write(
+                            PclRasterEncoder.jobHeader(
+                                paper = settings.paperSize,
+                                landscape = landscape,
+                                copies = settings.copies,
+                                duplex = settings.duplex,
+                                dpi = dpi
+                            )
+                        )
+                        for (index in 0 until pages) {
+                            val bitmap = if (index == 0) firstPage else
+                                PdfTools.renderPage(prepared.file, index, targetWidth, forPrint = true)
+                            if (bitmap == null) continue
+                            PclRasterEncoder.encodePage(bitmap, threshold = 180, out = output)
+                            if (bitmap !== firstPage) bitmap.recycle()
+                            reportProgress(
+                                (index + 1f) / pages,
+                                "Sending page ${index + 1} of $pages over USB"
+                            )
+                        }
+                        output.write(PclRasterEncoder.jobTrailer())
+                        output.flush()
+                    } finally {
+                        firstPage?.let { if (!it.isRecycled) it.recycle() }
+                    }
+                }
+            }
+            val status = usb.status(device)
+            when {
+                status?.paperEmpty == true -> {
+                    jobDao.updateStatus(
+                        jobId, JobStatus.FAILED.name, null, null,
+                        "The printer reports that it is out of paper", System.currentTimeMillis(), null
+                    )
+                    return Submission(jobId, "Sent, but the printer is out of paper")
+                }
+                status?.error == true -> {
+                    jobDao.updateStatus(
+                        jobId, JobStatus.FAILED.name, null, null,
+                        "The printer reported an error after the job (status ${status.raw})",
+                        System.currentTimeMillis(), null
+                    )
+                    return Submission(jobId, "The printer reported an error")
+                }
+                else -> {
+                    val note = status?.let { " · ${it.describe()}" } ?: ""
+                    jobDao.updateStatus(
+                        jobId, JobStatus.COMPLETED.name,
+                        "Transferred over USB ($language)$note", 1f, null,
+                        System.currentTimeMillis(), null
+                    )
+                    return Submission(jobId, "Sent to ${printer.name} over USB")
+                }
+            }
+        } catch (t: Throwable) {
+            jobDao.updateStatus(
+                jobId, JobStatus.FAILED.name, null, null,
+                t.message ?: "USB printing failed", System.currentTimeMillis(), null
             )
             throw t
         }

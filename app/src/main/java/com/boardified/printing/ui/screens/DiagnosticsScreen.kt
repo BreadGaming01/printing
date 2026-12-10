@@ -159,6 +159,31 @@ fun DiagnosticsScreen(
                 }
             }
 
+            if (printer.isUsb) {
+                item { SectionHeader("USB connection") }
+                item {
+                    CardSection {
+                        val d = diagnostics
+                        InfoRow("Device attached", if (d?.reachable == true) "Yes" else "No")
+                        InfoRow("Device ID", d?.raw?.get("Device ID") ?: stringResource(R.string.not_available))
+                        InfoRow("VID:PID", d?.raw?.get("VID:PID") ?: stringResource(R.string.not_available))
+                        InfoRow("Port status", d?.raw?.get("Port status") ?: "Not reported")
+                        InfoRow(
+                            "Print language",
+                            d?.capabilities?.documentFormats?.joinToString(", ").orEmpty()
+                                .ifBlank { "None reported" }
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            "BOARDIFIED sends PCL 5 raster at 300 dpi, or the PDF itself when the printer " +
+                                "reports PDF support. A printer that reports neither needs a vendor print service.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
             item { SectionHeader(stringResource(R.string.capabilities)) }
             item {
                 CardSection {
@@ -308,6 +333,21 @@ private fun buildAssessment(printer: PrinterInfo, diagnostics: AppViewModel.Diag
     val d = diagnostics ?: return "Run diagnostics to verify this printer."
     val model = (printer.model ?: "") + " " + (d.capabilities.makeAndModel ?: "")
     val hostBased = model.contains("1005", true) || model.contains("1018", true) || model.contains("1020", true)
+    if (printer.isUsb) {
+        val languages = d.capabilities.documentFormats
+        return when {
+            !d.reachable ->
+                "The USB printer is not attached or USB access has not been granted. Plug it in with an OTG adapter, then grant access on the Printers screen."
+            languages.any { it.contains("pcl", true) } ->
+                "Attached over USB and reporting PCL support. BOARDIFIED sends enhanced 300 dpi PCL 5 raster pages directly over the cable."
+            languages.any { it.contains("pdf", true) } ->
+                "Attached over USB and reporting PDF support. BOARDIFIED sends the prepared PDF directly over the cable."
+            hostBased ->
+                "This printer is host-based and reports no PCL or PDF language, so it cannot be driven over raw USB. Use the HP Print Service Plugin or a print server; BOARDIFIED will then print through the Android print framework."
+            else ->
+                "The printer is attached but reports no page description language BOARDIFIED can send. Use a vendor print service."
+        }
+    }
     return when {
         d.ippResponded && d.capabilities.supportsPdf ->
             "IPP is reachable and the printer accepts PDF documents. BOARDIFIED can print directly and verify job progress."

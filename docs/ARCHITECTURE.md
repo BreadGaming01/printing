@@ -124,3 +124,17 @@ going back and forth never loses adjustments.
 `ANIMATOR_DURATION_SCALE`. Every animation duration goes through `motion.millis(base)`, so
 the system "remove animations" setting is respected and a reduced-motion option is
 available. `LocalHaptics` gates all haptic feedback.
+
+## USB printing components
+
+| File | Responsibility |
+| --- | --- |
+| `print/UsbDeviceId.kt` | Parses IEEE-1284 device IDs (`MFG`, `MDL`, `CMD`, `DES`) into languages and a display name |
+| `print/UsbPrinterConnection.kt` | Claims the printer interface, reads device ID and port status, streams bytes over bulk OUT in 16 KB transfers |
+| `print/UsbPrinterManager.kt` | Enumerates printer-class devices, caches identities, handles runtime permission, opens connections |
+| `print/PclRasterEncoder.kt` | PCL 5 raster: job header, per-page raster setup, 1-bit row packing, PackBits compression |
+| `print/UsbPrintService.kt` | Android `PrintService` that publishes USB printers to the system print dialog and prints queued PDF jobs |
+| `print/PrintCoordinator.kt` | `submitUsb` prepares the enhanced PDF, renders pages, streams PCL or PDF, records the job |
+
+The in-app path and the system-dialog path share the same connection, encoder and status
+checks, so behaviour and error messages stay consistent.

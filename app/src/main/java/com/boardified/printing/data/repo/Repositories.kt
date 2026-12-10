@@ -75,7 +75,10 @@ class PrinterRepository(private val dao: PrinterDao) {
         secure = entity.secure,
         lastSeen = entity.lastSeen,
         isSaved = true,
-        isDefault = entity.isDefault
+        isDefault = entity.isDefault,
+        usbDeviceId = entity.usbDeviceId,
+        usbVendorId = entity.usbVendorId,
+        usbProductId = entity.usbProductId
     )
 
     private fun toEntity(printer: PrinterInfo) = PrinterEntity(
@@ -94,7 +97,10 @@ class PrinterRepository(private val dao: PrinterDao) {
         colorSupported = printer.capabilities.colorSupported,
         duplexSupported = printer.capabilities.duplexSupported,
         lastSeen = System.currentTimeMillis(),
-        isDefault = printer.isDefault
+        isDefault = printer.isDefault,
+        usbDeviceId = printer.usbDeviceId,
+        usbVendorId = printer.usbVendorId,
+        usbProductId = printer.usbProductId
     )
 }
 

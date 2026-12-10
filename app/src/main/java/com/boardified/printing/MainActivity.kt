@@ -2,6 +2,7 @@ package com.boardified.printing
 
 import android.content.Context
 import android.content.Intent
+import android.hardware.usb.UsbManager
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -62,6 +63,11 @@ class MainActivity : ComponentActivity() {
 
     private fun handleIntent(intent: Intent?) {
         if (intent == null) return
+        if (intent.action == UsbManager.ACTION_USB_DEVICE_ATTACHED) {
+            viewModel.refreshUsb()
+            viewModel.message("USB printer attached — open Printers to add it")
+            return
+        }
         val uris = when (intent.action) {
             Intent.ACTION_SEND -> {
                 val uri = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)

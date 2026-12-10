@@ -222,9 +222,14 @@ data class PrinterInfo(
     val secure: Boolean = false,
     val lastSeen: Long = System.currentTimeMillis(),
     val isSaved: Boolean = false,
-    val isDefault: Boolean = false
+    val isDefault: Boolean = false,
+    val usbDeviceId: Int? = null,
+    val usbVendorId: Int? = null,
+    val usbProductId: Int? = null
 ) {
     val address: String? get() = host?.let { if (port == 631 || port == 80) it else "$it:$port" }
+    val isUsb: Boolean get() = kind == PrinterKind.USB
+    val usbKey: String? get() = if (usbVendorId != null && usbProductId != null) "usb:$usbVendorId:$usbProductId" else null
     val displayModel: String get() = model ?: capabilities.makeAndModel ?: kind.name.lowercase()
 }
 
@@ -274,5 +279,29 @@ data class UsbPrinter(
     val productId: Int,
     val manufacturer: String?,
     val hasPermission: Boolean,
-    val interfaceCount: Int
-)
+    val interfaceCount: Int,
+    val model: String? = null,
+    val serial: String? = null,
+    val deviceIdString: String? = null,
+    val commandSets: List<String> = emptyList(),
+    val supportsPcl: Boolean = false,
+    val supportsPdf: Boolean = false,
+    val statusText: String? = null,
+    val portStatusRaw: Int? = null,
+    val twoWay: Boolean = false
+) {
+    val supportsDirectPrint: Boolean get() = supportsPcl || supportsPdf
+    val usbKey: String get() = "usb:$vendorId:$productId"
+    val displayName: String
+        get() = listOfNotNull(manufacturer?.takeIf { it.isNotBlank() }, model?.takeIf { it.isNotBlank() })
+            .joinToString(" ")
+            .ifBlank { deviceName }
+    val languageSummary: String
+        get() = when {
+            supportsPcl && supportsPdf -> "PDF, PCL 5"
+            supportsPcl -> "PCL 5 raster"
+            supportsPdf -> "PDF"
+            commandSets.isNotEmpty() -> commandSets.joinToString(", ")
+            else -> "Unknown language"
+        }
+}

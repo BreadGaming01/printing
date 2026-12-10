@@ -75,3 +75,23 @@ claiming compatibility:
 - Direct IPP printing requires the printer to advertise PDF support.
 - Enhancement cannot recover toner that was never transferred.
 - Booklet imposition is a simple 2-up saddle-stitch ordering; it does not add crop marks.
+
+## USB OTG checklist
+
+1. Connect a printer with an OTG adapter. Printers → USB printers should list it within a
+   second, with manufacturer, model, VID:PID and the languages from its device ID.
+2. Tap **Grant USB access** and accept the system dialog. The row should change to
+   **Add printer** (or **Needs driver** for a host-based model).
+3. Tap **Add printer**. It appears under *Saved printers* with the USB icon and becomes
+   selectable in print settings.
+4. Open a document → Print → choose the USB printer → Print. The queue shows
+   *Sending page n of N over USB*, then *Transferred over USB (PCL)*.
+5. Unplug the cable mid-job: the job must fail with "printer stopped accepting data", not
+   report success.
+6. Remove paper: the job must fail with "out of paper" after the port-status check.
+7. From another app (Files, Chrome), print → **BOARDIFIED USB** → the printer should be
+   listed. Without prior USB permission the job fails with the instruction to grant it.
+8. Plug the printer in while BOARDIFIED is closed: Android should offer BOARDIFIED for the
+   USB device (device filter), and opening it reports "USB printer attached".
+
+Record the printer model, its device-ID string and the result in this file.

@@ -119,7 +119,7 @@ fun PrintSettingsScreen(
     val capabilities = printer?.capabilities
     val supportsColour = capabilities?.colorSupported != false
     val supportsDuplex = capabilities?.duplexSupported == true
-    val supportsPdfDirect = capabilities?.supportsPdf == true && printer?.reachable == true
+    val supportsPdfDirect = capabilities?.supportsPdf == true && printer?.reachable == true && printer?.isUsb != true
 
     BoardifiedScaffold(
         title = stringResource(R.string.print_settings),
@@ -403,6 +403,24 @@ fun PrintSettingsScreen(
                         Icon(Icons.Outlined.AutoFixHigh, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
                         Text(stringResource(R.string.enhance_document))
+                    }
+                }
+            }
+
+            if (printer?.isUsb == true) {
+                item {
+                    CardSection {
+                        Text(
+                            "USB printing",
+                            style = MaterialTheme.typography.titleSmall
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            "Pages are enhanced, rendered at 300 dpi and sent as PCL 5 raster over the USB cable. " +
+                                "The printer reports its own language when it is connected.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
             }

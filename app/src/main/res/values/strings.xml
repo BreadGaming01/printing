@@ -255,7 +255,14 @@
     <string name="usb_permission_needed">USB permission required</string>
     <string name="usb_grant">Grant USB access</string>
     <string name="usb_none">No USB printer detected</string>
-    <string name="usb_hint">Connect the printer with an OTG adapter. Android and the printer must support direct USB printing.</string>
+    <string name="usb_hint">Connect the printer with an OTG adapter. BOARDIFIED reads the printer\'s own device ID and prints PCL 5 raster or PDF over USB. Host-based models that report no PCL or PDF need a vendor print service.</string>
+    <string name="usb_otg">USB OTG</string>
+    <string name="usb_add">Add printer</string>
+    <string name="usb_saved">Saved</string>
+    <string name="usb_needs_service">Needs driver</string>
+    <string name="usb_needs_service_hint">This model reports %1$s. BOARDIFIED prints PCL 5 or PDF over USB, so this printer needs a vendor print service.</string>
+    <string name="usb_add_failed">Could not add the USB printer</string>
+    <string name="print_service_label">BOARDIFIED USB</string>
     <string name="hp_1005_note">The HP LaserJet 1005 is a host-based printer. Android can only print to it through a compatible print service (HP Print Service Plugin or Mopria) or a computer acting as a print server. BOARDIFIED verifies connectivity before enabling printing.</string>
     <string name="no_printers_found">No printers found yet</string>
     <string name="no_printers_hint">Make sure your printer is on the same Wi-Fi network, or add it by IP address.</string>

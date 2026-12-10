@@ -1,6 +1,9 @@
 package com.boardified.printing.ui.screens
 
+import android.content.BroadcastReceiver
 import android.content.Intent
+import android.content.IntentFilter
+import android.hardware.usb.UsbManager
 import android.provider.Settings
 import android.net.Uri
 import androidx.compose.animation.core.animateFloat
@@ -51,6 +54,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -66,6 +70,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.boardified.printing.R
 import com.boardified.printing.domain.PrinterInfo
@@ -101,6 +106,20 @@ fun PrintersScreen(
         vm.refreshCatalogues()
         vm.startDiscovery()
         vm.refreshAllPrinters()
+    }
+
+    DisposableEffect(Unit) {
+        val filter = IntentFilter().apply {
+            addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED)
+            addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
+        }
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(receiverContext: android.content.Context?, intent: Intent?) {
+                vm.refreshUsb()
+            }
+        }
+        ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        onDispose { runCatching { context.unregisterReceiver(receiver) } }
     }
 
     BoardifiedScaffold(
@@ -283,30 +302,67 @@ fun PrintersScreen(
                             }
                         } else {
                             usbPrinters.forEach { usb ->
-                                Row(
+                                val savedUsb = saved.firstOrNull {
+                                    it.usbVendorId == usb.vendorId && it.usbProductId == usb.productId
+                                }
+                                Column(
                                     Modifier
                                         .fillMaxWidth()
-                                        .padding(vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                                        .padding(vertical = 8.dp)
                                 ) {
-                                    Icon(Icons.Outlined.Cable, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(10.dp))
-                                    Column(Modifier.weight(1f)) {
-                                        Text(usb.deviceName, style = MaterialTheme.typography.bodyMedium)
-                                        Text(
-                                            "VID ${usb.vendorId} · PID ${usb.productId}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(
+                                            Icons.Outlined.Cable,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
                                         )
+                                        Spacer(Modifier.width(10.dp))
+                                        Column(Modifier.weight(1f)) {
+                                            Text(usb.displayName, style = MaterialTheme.typography.titleSmall)
+                                            Text(
+                                                "${stringResource(R.string.usb_otg)} · ${usb.languageSummary}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                            Text(
+                                                "VID ${usb.vendorId} · PID ${usb.productId}" +
+                                                    (usb.statusText?.let { " · $it" } ?: ""),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        when {
+                                            !usb.hasPermission -> TextButton(onClick = {
+                                                vm.connectUsbPrinter(usb.deviceId.toInt()) { granted ->
+                                                    if (!granted) {
+                                                        vm.message(context.getString(R.string.permission_usb_denied))
+                                                    }
+                                                }
+                                            }) { Text(stringResource(R.string.usb_grant)) }
+
+                                            savedUsb != null ->
+                                                StatusPill(text = stringResource(R.string.usb_saved), color = SuccessGreen)
+
+                                            usb.supportsDirectPrint -> FilledTonalButton(onClick = {
+                                                vm.connectUsbPrinter(usb.deviceId.toInt()) { added ->
+                                                    if (!added) vm.message(context.getString(R.string.usb_add_failed))
+                                                }
+                                            }) { Text(stringResource(R.string.usb_add)) }
+
+                                            else ->
+                                                StatusPill(text = stringResource(R.string.usb_needs_service), color = WarningAmber)
+                                        }
                                     }
-                                    if (!usb.hasPermission) {
-                                        TextButton(onClick = {
-                                            vm.requestUsbPermission(usb.deviceId.toInt()) { granted ->
-                                                if (!granted) vm.message(context.getString(R.string.permission_usb_denied))
-                                            }
-                                        }) { Text(stringResource(R.string.usb_grant)) }
-                                    } else {
-                                        StatusPill(text = "Ready", color = SuccessGreen)
+                                    if (usb.hasPermission && !usb.supportsDirectPrint) {
+                                        Text(
+                                            stringResource(
+                                                R.string.usb_needs_service_hint,
+                                                usb.commandSets.joinToString(", ").ifBlank { "no PCL or PDF" }
+                                            ),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(start = 28.dp, top = 4.dp)
+                                        )
                                     }
                                 }
                             }

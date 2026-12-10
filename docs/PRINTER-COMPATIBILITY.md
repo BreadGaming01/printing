@@ -58,3 +58,38 @@ The diagnostics screen reports:
 - installed print services and whether the HP plugin is present
 - the discovery log
 - a plain-language compatibility assessment
+
+## USB OTG printing
+
+USB printers are reached through Android's USB host API, not through a driver.
+
+1. The device must expose an interface with class 7 (printer). Devices without one are not
+   listed, so a USB stick or a keyboard never appears as a printer.
+2. BOARDIFIED asks for USB permission and, once granted, sends the printer-class
+   `GET_DEVICE_ID` request (control transfer `0xA1 / 0x00`). The reply is the IEEE-1284
+   device ID, for example `MFG:HP;MDL:LaserJet P2015;CMD:PCL5c,PJL;CLS:PRINTER;`.
+3. The `CMD:` list decides what is sent:
+
+| Command set | Path | Notes |
+| --- | --- | --- |
+| `PCL5c`, `PCL5e`, `PCLXL` | PCL 5 raster | 1-bit rows, PackBits (mode 2), 300 dpi, `ESC&l#A/O/X/S`, `ESC*r#S/T`, `ESC*b#W` |
+| `PDF` | PDF passthrough | The prepared PDF is streamed unchanged |
+| `ZJS`, `GDI`, `CAPT`, `ESC/P-R`, `BJ` and similar | Not sent | Host-based language; needs the vendor print service or a print server |
+
+After the transfer, `GET_PORT_STATUS` (`0xA1 / 0x01`) is read. Bit 3 is paper-empty, bit 4
+is selected, bit 5 is "not error". A job is marked complete only when every byte was
+written and the status has no error or paper-empty bit.
+
+The same printers are published to the Android print framework by `UsbPrintService`, so
+other apps can print to them from the system dialog. The system path requires USB access to
+have been granted in BOARDIFIED already, because a background print service cannot show a
+permission dialog.
+
+### Models that cannot be driven over raw USB
+
+The HP LaserJet 1005, 1018 and 1020 (and many other entry-level lasers) are host-based:
+the printer has no page description language at all, and the vendor driver does the
+rendering. They report a vendor command set such as `ZJS`, or none. BOARDIFIED detects
+this, says so explicitly and routes the job through the Android print framework, where the
+HP Print Service Plugin or a print server can handle it. It never writes arbitrary bytes to
+a printer in the hope that something comes out.
