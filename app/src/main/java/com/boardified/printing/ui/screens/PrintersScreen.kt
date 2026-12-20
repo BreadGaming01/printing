@@ -81,6 +81,7 @@ import com.boardified.printing.ui.components.EmptyState
 import com.boardified.printing.ui.components.SectionHeader
 import com.boardified.printing.ui.components.StatusPill
 import com.boardified.printing.ui.theme.BrandGradientColors
+import com.boardified.printing.print.PrintLanguage
 import com.boardified.printing.ui.theme.SuccessGreen
 import com.boardified.printing.ui.theme.WarningAmber
 
@@ -355,10 +356,18 @@ fun PrintersScreen(
                                     }
                                     if (usb.hasPermission && !usb.supportsDirectPrint) {
                                         Text(
-                                            stringResource(
-                                                R.string.usb_needs_service_hint,
-                                                usb.commandSets.joinToString(", ").ifBlank { "no PCL or PDF" }
-                                            ),
+                                            when (val language = usb.language) {
+                                                is PrintLanguage.HostBased ->
+                                                    "${language.host.label} · host-based. This model has no PCL or " +
+                                                        "PDF interpreter, so raw USB printing cannot work. Use the " +
+                                                        "Android print service or a print host running " +
+                                                        "${language.host.desktopDriver}."
+                                                else ->
+                                                    stringResource(
+                                                        R.string.usb_needs_service_hint,
+                                                        usb.commandSets.joinToString(", ").ifBlank { "no PCL or PDF" }
+                                                    )
+                                            },
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             modifier = Modifier.padding(start = 28.dp, top = 4.dp)

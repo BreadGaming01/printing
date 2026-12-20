@@ -47,6 +47,15 @@ printer, and — for most printers — an installed Android print service.
   system print dialog of every app.
 
 
+### Printer compatibility decisions
+
+Every print request goes through one decision point (`BackendSelector`). It combines the
+printer's reported language, the model profile and the installed print services, and returns
+exactly one backend: direct PCL, direct PDF, the Android print framework, a print host, or
+nothing. Host-based printers (ACL, XQX, ZjStream, CAPT, ...) never receive raw page data,
+because their language is produced by a driver that renders and compresses the page. The app
+names that driver and offers the two routes that work.
+
 ### USB OTG printing
 
 Plug a printer into the phone with an OTG adapter. BOARDIFIED lists it under
@@ -229,6 +238,7 @@ repository secrets `KEYSTORE_BASE64` (base64 of the `.jks`), `KEYSTORE_PASSWORD`
 | USB OTG printer reporting PCL 5 | Direct USB bulk transfer, PCL 5 raster at 300 dpi | Supported |
 | USB OTG printer reporting PDF | Direct USB bulk transfer, PDF passthrough | Supported |
 | USB OTG host-based printer (LaserJet 1005/1018/1020, ZJS) | Reports no PCL/PDF; needs the vendor print service or a print server | Detected, explained, not faked |
+| HP LaserJet M1005 MFP (`CMD:ACL`) | HP Print Service Plugin, or a CUPS host running foo2xqx over IPP | Identified by model profile; direct USB refused with the reason and both routes - see [docs/HP-LASERJET-M1005.md](docs/HP-LASERJET-M1005.md) |
 
 BOARDIFIED never claims a printer is connected unless it answered on the network, and it
 never reports a job as printed unless the printer or print service said so. See
@@ -253,8 +263,9 @@ never reports a job as printed unless the printer or print service said so. See
 What has actually been verified in this repository:
 
 - `./gradlew assembleDebug`, `assembleRelease` and `testDebugUnitTest` succeed.
-- 27 JVM unit tests cover preset serialisation, enhancement presets/modes, model rules,
-  IEEE-1284 device-ID parsing and the PCL 5 raster encoder.
+- 45 JVM unit tests cover preset serialisation, enhancement presets/modes, model rules,
+  IEEE-1284 device-ID parsing, the PCL 5 raster encoder, language classification, the model
+  compatibility database and backend selection.
 - The release APK is signed and its manifest/launcher/permissions were inspected with
   `apksigner` and `aapt2`.
 

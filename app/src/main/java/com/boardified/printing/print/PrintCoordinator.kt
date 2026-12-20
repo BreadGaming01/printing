@@ -122,22 +122,48 @@ class PrintCoordinator(
         onProgress: (Int, Int) -> Unit = { _, _ -> }
     ): Submission {
         val device = usb.resolveDevice(printer.usbDeviceId, printer.usbVendorId, printer.usbProductId)
-            ?: error("USB printer is not connected. Plug the cable in again and retry.")
+            ?: throw PrintFailure(
+                PrintFailureCode.NOT_CONNECTED,
+                "Printer not connected",
+                "The USB printer is not attached.",
+                "Reconnect the printer and try again"
+            )
         if (!usb.hasPermission(device)) {
-            error("USB access was not granted. Open Printers, tap Grant access and try again.")
+            throw PrintFailure(
+                PrintFailureCode.NO_PERMISSION,
+                "USB access needed",
+                "Android has not granted BOARDIFIED access to this printer.",
+                "Grant USB access on the Printers screen"
+            )
         }
         val identity = usb.identity(device)
-        val language = when {
-            identity?.supportsPcl == true || printer.capabilities.supportsPcl -> "PCL"
-            identity?.supportsPdf == true || printer.capabilities.supportsPdf -> "PDF"
-            else -> {
-                val reported = identity?.commandSets?.joinToString(", ")?.ifBlank { null }
-                    ?: "no page description language"
-                error(
-                    "This printer reports $reported. BOARDIFIED can print PCL 5 or PDF over USB; " +
-                        "this model needs a vendor print service."
-                )
-            }
+        val commandSets = identity?.commandSets?.takeIf { it.isNotEmpty() }
+            ?: printer.capabilities.documentFormats
+        val language = PrinterLanguages.classify(commandSets)
+        val profile = PrinterCompatibility.resolve(
+            model = identity?.model ?: printer.model,
+            manufacturer = identity?.manufacturer ?: printer.name,
+            vendorId = device.vendorId,
+            productId = device.productId,
+            language = language
+        )
+        val pdl = when (language) {
+            is PrintLanguage.Pcl -> "PCL"
+            PrintLanguage.Pdf -> "PDF"
+            is PrintLanguage.HostBased -> throw PrintFailure(
+                PrintFailureCode.DRIVER_MISSING,
+                "Compatible driver required",
+                "${profile?.id?.replace('-', ' ') ?: "This printer"} reports ${language.host.token}, a " +
+                    "host-based language with no PCL or PDF interpreter. BOARDIFIED will not send it page " +
+                    "data it cannot render. The page must be rasterised by ${profile?.desktopDriver ?: language.host.desktopDriver}.",
+                "Use the Android print service or a print host"
+            )
+            PrintLanguage.Unknown -> throw PrintFailure(
+                PrintFailureCode.UNSUPPORTED_LANGUAGE,
+                "Unsupported printer language",
+                "The printer did not report PCL or PDF support, so nothing was transmitted.",
+                "Run diagnostics to read its device ID"
+            )
         }
         val jobId = jobDao.insert(
             baseJob(
@@ -174,7 +200,7 @@ class PrintCoordinator(
                     )
                 }
 
-                if (language == "PDF") {
+                if (pdl == "PDF") {
                     val total = prepared.file.length().coerceAtLeast(1L)
                     val copies = settings.copies.coerceIn(1, 99)
                     repeat(copies) { copy ->
@@ -243,7 +269,7 @@ class PrintCoordinator(
                     val note = status?.let { " · ${it.describe()}" } ?: ""
                     jobDao.updateStatus(
                         jobId, JobStatus.COMPLETED.name,
-                        "Transferred over USB ($language)$note", 1f, null,
+                        "Transferred over USB ($pdl)$note", 1f, null,
                         System.currentTimeMillis(), null
                     )
                     return Submission(jobId, "Sent to ${printer.name} over USB")

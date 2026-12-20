@@ -19,7 +19,14 @@ import com.boardified.printing.domain.PrinterInfo
 import com.boardified.printing.domain.PrinterKind
 import com.boardified.printing.domain.PrinterState
 import com.boardified.printing.domain.UsbPrinter
+import com.boardified.printing.print.BackendDecision
+import com.boardified.printing.print.BackendSelector
+import com.boardified.printing.print.PrintBackend
+import com.boardified.printing.print.PrintFailure
+import com.boardified.printing.print.PrintFailureCode
+import com.boardified.printing.print.PrinterCompatibility
 import com.boardified.printing.print.PrinterDiscovery
+import com.boardified.printing.print.PrinterLanguages
 import com.boardified.printing.print.UsbPortStatus
 import com.boardified.printing.util.LocaleStore
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -156,10 +163,8 @@ class AppViewModel(private val app: BoardifiedApp) : ViewModel() {
             }
             val identity = runCatching { container.usb.identity(device) }.getOrNull()
             val status = runCatching { container.usb.status(device) }.getOrNull()
-            val formats = buildList {
-                if (identity?.supportsPcl == true) add("PCL5")
-                if (identity?.supportsPdf == true) add("application/pdf")
-            }
+            val formats = identity?.commandSets.orEmpty()
+            val language = PrinterLanguages.classify(formats)
             val printer = PrinterInfo(
                 id = "usb:${device.vendorId}:${device.productId}",
                 name = identity?.displayName ?: device.productName ?: "USB printer",
@@ -174,7 +179,10 @@ class AppViewModel(private val app: BoardifiedApp) : ViewModel() {
                 ),
                 reachable = true,
                 state = if (status?.error == false) PrinterState.IDLE else PrinterState.UNKNOWN,
-                statusText = status?.describe(),
+                statusText = buildString {
+                    append(language.label)
+                    status?.let { append(" · ").append(it.describe()) }
+                },
                 usbDeviceId = device.deviceId,
                 usbVendorId = device.vendorId,
                 usbProductId = device.productId
@@ -183,10 +191,11 @@ class AppViewModel(private val app: BoardifiedApp) : ViewModel() {
             container.printers.save(printer, makeDefault = isFirst)
             liveStatus.value = liveStatus.value + (printer.id to printer)
             _messages.emit(
-                if (formats.isEmpty()) {
-                    "${printer.name} added — it reports no PCL/PDF support, so direct USB printing is unavailable"
+                if (PrinterLanguages.isDirectlyPrintable(language)) {
+                    "${printer.name} added over USB (${language.label})"
                 } else {
-                    "${printer.name} added over USB (${if (identity?.supportsPcl == true) "PCL 5" else "PDF"})"
+                    "${printer.name} added — ${language.label}. Direct USB printing is not possible; " +
+                        "open the printer for the supported routes."
                 }
             )
             onResult(true)
@@ -521,12 +530,43 @@ class AppViewModel(private val app: BoardifiedApp) : ViewModel() {
 
     // ---------------------------------------------------------------- printing
 
+    /**
+     * The single source of truth for "can BOARDIFIED print this printer, and how".
+     * Uses the languages stored when the printer was added so the UI never blocks on USB I/O.
+     */
+    fun backendDecision(printer: PrinterInfo): BackendDecision {
+        val device = if (printer.isUsb) {
+            container.usb.resolveDevice(printer.usbDeviceId, printer.usbVendorId, printer.usbProductId)
+        } else null
+        val languages = printer.capabilities.documentFormats
+        val language = PrinterLanguages.classify(languages)
+        val profile = PrinterCompatibility.resolve(
+            model = printer.model ?: printer.capabilities.makeAndModel,
+            manufacturer = null,
+            vendorId = printer.usbVendorId,
+            productId = printer.usbProductId,
+            language = language
+        )
+        val hpService = _printServices.value.firstOrNull { it.packageName == HP_PRINT_SERVICE }
+        val hosts = printers.value.count { !it.isUsb && it.reachable }
+        return BackendSelector.decide(
+            language = language,
+            profile = profile,
+            connected = !printer.isUsb || device != null,
+            hasPermission = !printer.isUsb || (device != null && container.usb.hasPermission(device)),
+            hpServiceInstalled = hpService != null,
+            hpServiceEnabled = hpService?.enabled == true,
+            printHostCount = hosts
+        )
+    }
+
     fun print(
         activity: Activity,
         document: DocumentInfo,
         settings: PrintSettings,
         printer: PrinterInfo?,
         directIpp: Boolean,
+        preferSystem: Boolean = false,
         onFinished: (Result<Unit>) -> Unit
     ) {
         viewModelScope.launch {
@@ -544,9 +584,38 @@ class AppViewModel(private val app: BoardifiedApp) : ViewModel() {
                 val onProgress: (Int, Int) -> Unit = { done, total ->
                     _printingProgress.value = PrintProgress(document.name, done, total, "Enhancing")
                 }
-                if (printer?.isUsb == true) {
-                    container.coordinator.submitUsb(document, settings, printer, onProgress)
-                    _messages.emit("Sent to ${printer.name} over USB")
+                if (printer?.isUsb == true && !preferSystem) {
+                    val decision = backendDecision(printer)
+                    when (decision.backend) {
+                        PrintBackend.DIRECT_PCL, PrintBackend.DIRECT_PDF -> {
+                            container.coordinator.submitUsb(document, settings, printer, onProgress)
+                            _messages.emit("Sent to ${printer.name} over USB")
+                        }
+                        PrintBackend.SYSTEM_SERVICE -> {
+                            container.coordinator.submitSystemPrint(activity, document, settings, printer, onProgress)
+                            _messages.emit(
+                                "Handed to the Android print service. ${decision.headline}."
+                            )
+                        }
+                        else -> {
+                            _printingProgress.value = null
+                            val failure = PrintFailure(
+                                code = PrintFailureCode.DRIVER_MISSING,
+                                headline = decision.headline,
+                                detail = decision.detail,
+                                action = decision.action
+                            )
+                            _messages.emit(
+                                if (decision.backend == PrintBackend.PRINT_HOST) {
+                                    "Print through your print host instead: ${decision.detail}"
+                                } else {
+                                    "${decision.headline} ${decision.detail}"
+                                }
+                            )
+                            onFinished(Result.failure(failure))
+                            return@launch
+                        }
+                    }
                 } else if (directIpp && printer != null) {
                     container.coordinator.submitDirectIpp(document, settings, printer, onProgress)
                     _messages.emit("Job sent to ${printer.name}")
@@ -739,6 +808,7 @@ class AppViewModel(private val app: BoardifiedApp) : ViewModel() {
     }
 
     companion object {
+        const val HP_PRINT_SERVICE = "com.hp.android.printservice"
         fun factory(app: BoardifiedApp): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T = AppViewModel(app) as T

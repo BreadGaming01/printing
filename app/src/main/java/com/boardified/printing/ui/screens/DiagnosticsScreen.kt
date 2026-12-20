@@ -49,6 +49,9 @@ import com.boardified.printing.domain.PrinterInfo
 import com.boardified.printing.ui.AppViewModel
 import com.boardified.printing.ui.components.BoardifiedScaffold
 import com.boardified.printing.ui.components.Divider
+import com.boardified.printing.print.PrintLanguage
+import com.boardified.printing.print.PrinterCompatibility
+import com.boardified.printing.print.PrinterLanguages
 import com.boardified.printing.ui.components.SectionHeader
 import com.boardified.printing.ui.components.StatusPill
 import com.boardified.printing.ui.theme.SuccessGreen
@@ -168,11 +171,20 @@ fun DiagnosticsScreen(
                         InfoRow("Device ID", d?.raw?.get("Device ID") ?: stringResource(R.string.not_available))
                         InfoRow("VID:PID", d?.raw?.get("VID:PID") ?: stringResource(R.string.not_available))
                         InfoRow("Port status", d?.raw?.get("Port status") ?: "Not reported")
-                        InfoRow(
-                            "Print language",
-                            d?.capabilities?.documentFormats?.joinToString(", ").orEmpty()
-                                .ifBlank { "None reported" }
+                        val languages = d?.capabilities?.documentFormats.orEmpty()
+                        val language = PrinterLanguages.classify(languages)
+                        val profile = PrinterCompatibility.resolve(
+                            model = printer.model,
+                            manufacturer = null,
+                            vendorId = printer.usbVendorId,
+                            productId = printer.usbProductId,
+                            language = language
                         )
+                        InfoRow("Reported languages", languages.joinToString(", ").ifBlank { "None reported" })
+                        InfoRow("Classified as", language.label)
+                        InfoRow("Architecture", profile?.architecture?.name?.replace('_', ' ') ?: "Unknown")
+                        InfoRow("Model profile", profile?.id ?: "No specific profile")
+                        InfoRow("Desktop driver", profile?.desktopDriver ?: "Not applicable")
                         Spacer(Modifier.height(8.dp))
                         Text(
                             "BOARDIFIED sends PCL 5 raster at 300 dpi, or the PDF itself when the printer " +
@@ -342,10 +354,27 @@ private fun buildAssessment(printer: PrinterInfo, diagnostics: AppViewModel.Diag
                 "Attached over USB and reporting PCL support. BOARDIFIED sends enhanced 300 dpi PCL 5 raster pages directly over the cable."
             languages.any { it.contains("pdf", true) } ->
                 "Attached over USB and reporting PDF support. BOARDIFIED sends the prepared PDF directly over the cable."
-            hostBased ->
-                "This printer is host-based and reports no PCL or PDF language, so it cannot be driven over raw USB. Use the HP Print Service Plugin or a print server; BOARDIFIED will then print through the Android print framework."
-            else ->
-                "The printer is attached but reports no page description language BOARDIFIED can send. Use a vendor print service."
+            else -> {
+                val language = PrinterLanguages.classify(languages)
+                val profile = PrinterCompatibility.resolve(
+                    model = printer.model,
+                    manufacturer = null,
+                    vendorId = printer.usbVendorId,
+                    productId = printer.usbProductId,
+                    language = language
+                )
+                when {
+                    language is PrintLanguage.HostBased ->
+                        "${profile?.id?.replace('-', ' ') ?: "This printer"} reports ${language.host.token}, a " +
+                            "host-based language. The printer has no PCL or PDF interpreter, so BOARDIFIED will not " +
+                            "send it page data. Print through the Android print service, or through a print host " +
+                            "running ${profile?.desktopDriver ?: language.host.desktopDriver}."
+                    hostBased ->
+                        "This printer is host-based and reports no PCL or PDF language, so it cannot be driven over raw USB."
+                    else ->
+                        "The printer is attached but reports no page description language BOARDIFIED can send. Use a vendor print service."
+                }
+            }
         }
     }
     return when {

@@ -1,6 +1,9 @@
 package com.boardified.printing.ui.screens
 
+import android.content.ActivityNotFoundException
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.content.ContextWrapper
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.foundation.background
@@ -116,6 +119,8 @@ fun PrintSettingsScreen(
         SessionState.putSettings(documentId, next)
     }
 
+    val printServices by vm.printServices.collectAsStateWithLifecycle()
+    val decision = printer?.let { vm.backendDecision(it) }
     val capabilities = printer?.capabilities
     val supportsColour = capabilities?.colorSupported != false
     val supportsDuplex = capabilities?.duplexSupported == true
@@ -453,6 +458,66 @@ fun PrintSettingsScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                    }
+                }
+            }
+
+            if (decision != null && printer?.isUsb == true &&
+                decision.backend != com.boardified.printing.print.PrintBackend.DIRECT_PCL &&
+                decision.backend != com.boardified.printing.print.PrintBackend.DIRECT_PDF) {
+                item {
+                    CardSection {
+                        Text(decision.headline, style = MaterialTheme.typography.titleSmall)
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            decision.detail,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        decision.action?.let {
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                it,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (printServices.none { it.packageName == AppViewModel.HP_PRINT_SERVICE }) {
+                                FilledTonalButton(onClick = {
+                                    val market = Intent(
+                                        Intent.ACTION_VIEW,
+                                        Uri.parse("market://details?id=${AppViewModel.HP_PRINT_SERVICE}")
+                                    )
+                                    val web = Intent(
+                                        Intent.ACTION_VIEW,
+                                        Uri.parse("https://play.google.com/store/apps/details?id=${AppViewModel.HP_PRINT_SERVICE}")
+                                    )
+                                    try {
+                                        context.startActivity(market)
+                                    } catch (missing: ActivityNotFoundException) {
+                                        context.startActivity(web)
+                                    }
+                                }) { Text(stringResource(R.string.install_hp_plugin)) }
+                            }
+                            FilledTonalButton(onClick = {
+                                val doc = document ?: return@FilledTonalButton
+                                val target = activity ?: return@FilledTonalButton
+                                printing = true
+                                vm.print(
+                                    activity = target,
+                                    document = doc,
+                                    settings = settings,
+                                    printer = printer,
+                                    directIpp = false,
+                                    preferSystem = true
+                                ) { result ->
+                                    printing = false
+                                    if (result.isSuccess) onPrinted()
+                                }
+                            }) { Text(stringResource(R.string.use_android_dialog)) }
+                        }
                     }
                 }
             }

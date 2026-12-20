@@ -296,12 +296,8 @@ data class UsbPrinter(
         get() = listOfNotNull(manufacturer?.takeIf { it.isNotBlank() }, model?.takeIf { it.isNotBlank() })
             .joinToString(" ")
             .ifBlank { deviceName }
-    val languageSummary: String
-        get() = when {
-            supportsPcl && supportsPdf -> "PDF, PCL 5"
-            supportsPcl -> "PCL 5 raster"
-            supportsPdf -> "PDF"
-            commandSets.isNotEmpty() -> commandSets.joinToString(", ")
-            else -> "Unknown language"
-        }
+    val language: com.boardified.printing.print.PrintLanguage
+        get() = com.boardified.printing.print.PrinterLanguages.classify(commandSets)
+
+    val languageSummary: String get() = language.label
 }

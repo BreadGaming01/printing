@@ -95,3 +95,34 @@ claiming compatibility:
    USB device (device filter), and opening it reports "USB printer attached".
 
 Record the printer model, its device-ID string and the result in this file.
+
+## HP LaserJet M1005 MFP workflow
+
+This printer reports `CMD:ACL`, a host-based language. BOARDIFIED must identify it and
+refuse direct USB transmission. Verify that, then verify a working route.
+
+1. Connect the printer with an OTG adapter.
+2. Printers → USB printers: the row should read **HP LaserJet M1005** (or the model from the
+   device ID) with **HP ACL · host-based** and the pill **Needs driver**.
+3. Open the printer → diagnostics. Expect:
+   - Device ID containing `CMD:ACL`
+   - Classified as `HP ACL · host-based`
+   - Architecture `HOST BASED`, profile `hp-laserjet-m1005`, desktop driver `foo2xqx`
+4. Print settings: the card **Compatible driver required** must appear, naming ACL and
+   foo2xqx. Pressing Print must not write to the printer; the job fails with
+   `DRIVER_MISSING` and the queue/history shows the reason.
+5. Route 1: install HP Print Service Plugin, enable it, reopen the printer. The decision must
+   switch to **Print through the Android print service**. Print and check whether the plugin
+   lists the M1005. If it does, paper must come out; if it does not, record that and use
+   route 2.
+6. Route 2: set up CUPS with `printer-driver-foo2zjs` on a host, add the printer there,
+   then add the host in BOARDIFIED by IP:631. Print a one-page text PDF, a multi-page PDF and
+   a maximum-dark scan. Paper must come out.
+7. Record below: device ID string, plugin version, host OS/CUPS version, documents tested,
+   and the actual result. Do not mark this printer as supported until paper has come out.
+
+### Result log
+
+| Date | Route | Plugin/CUPS version | Documents | Result |
+| --- | --- | --- | --- | --- |
+| _pending_ | | | | |
